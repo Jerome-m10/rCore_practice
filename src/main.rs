@@ -19,6 +19,7 @@ macro_rules! linker_symbol_addr{    //找到符号的地址,一个宏
 #[unsafe(no_mangle)]
 pub fn rust_main() -> !{
     println!("hello,world!");
+    info!("this is a colored output");
     panic!("shutdown");
     loop{}
 }
