@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["FD_STDIN","FD_STDOUT","MAX_IO_SIZE"],"fn":["sys_read","sys_write"]};
