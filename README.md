@@ -130,7 +130,7 @@ KERNEL_APPS = 00shell
 退出 QEMU 也可以使用：
 
 ```text
-Ctrl+A，然后按 X
+Ctrl+A，然后按X
 ```
 
 ## 系统调用
