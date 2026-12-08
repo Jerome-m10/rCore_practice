@@ -1,254 +1,392 @@
-# rCore-Tutorial-v3
-rCore-Tutorial version 3.6. See the [Documentation in Chinese](https://rcore-os.github.io/rCore-Tutorial-Book-v3/).
+# Mini Shell OS
 
-rCore-Tutorial API Docs.  See the [API Docs of Ten OSes ](#OS-API-DOCS)
+Mini Shell OS 是一个基于 rCore-Tutorial-v3 `ch2` 构建的 RISC-V 64 位教学操作系统。
+项目使用 Rust `no_std` 开发，在 QEMU 中完成从固件、内核到用户态 Shell 的完整启动过程。
 
-Official QQ group number: 735045051
+当前目标是先完成一个最小但可演示的操作系统交互闭环：
 
-## news
-- 23/06/2022: Version 3.6.0 is on the way! Now we directly update the code on chX branches, please periodically check if there are any updates.
-
-## Overview
-
-This project aims to show how to write an **Unix-like OS** running on **RISC-V** platforms **from scratch** in **[Rust](https://www.rust-lang.org/)** for **beginners** without any background knowledge about **computer architectures, assembly languages or operating systems**.
-
-## Features
-
-* Platform supported: `qemu-system-riscv64` simulator or dev boards based on [Kendryte K210 SoC](https://canaan.io/product/kendryteai) such as [Maix Dock](https://www.seeedstudio.com/Sipeed-MAIX-Dock-p-4815.html)
-* OS
-  * concurrency of multiple processes each of which contains mutiple native threads
-  * preemptive scheduling(Round-Robin algorithm)
-  * dynamic memory management in kernel
-  * virtual memory
-  * a simple file system with a block cache
-  * an interactive shell in the userspace
-* **only 4K+ LoC**
-* [A detailed documentation in Chinese](https://rcore-os.github.io/rCore-Tutorial-Book-v3/) in spite of the lack of comments in the code(English version is not available at present)
-
-## Prerequisites
-
-### Install Rust
-
-See [official guide](https://www.rust-lang.org/tools/install).
-
-Install some tools:
-
-```sh
-$ rustup target add riscv64gc-unknown-none-elf
-$ cargo install cargo-binutils --vers =0.3.3
-$ rustup component add llvm-tools-preview
-$ rustup component add rust-src
+```text
+RustSBI → 内核 → 用户态 Shell → 内置应用 → syscall → 内核 → SBI
 ```
 
-### Install Qemu
+Shell、计算器和记事本运行在 U 模式，内核运行在 S 模式，RustSBI 固件运行在 M 模式。
 
-Here we manually compile and install Qemu 7.0.0. For example, on Ubuntu 18.04:
+## 当前状态
 
-```sh
-# install dependency packages
-$ sudo apt install autoconf automake autotools-dev curl libmpc-dev libmpfr-dev libgmp-dev \
-              gawk build-essential bison flex texinfo gperf libtool patchutils bc \
-              zlib1g-dev libexpat-dev pkg-config  libglib2.0-dev libpixman-1-dev git tmux python3 python3-pip
-# download Qemu source code
-$ wget https://download.qemu.org/qemu-7.0.0.tar.xz
-# extract to qemu-7.0.0/
-$ tar xvJf qemu-7.0.0.tar.xz
-$ cd qemu-7.0.0
-# build
-$ ./configure --target-list=riscv64-softmmu,riscv64-linux-user
-$ make -j$(nproc)
+- 基于 rCore-Tutorial-v3 `ch2` 批处理内核
+- 一个默认用户态程序：Mini Shell
+- 三个系统调用：`read`、`write`、`exit`
+- 支持命令解析和内置应用调度
+- 计算器支持整数表达式求值
+- 记事本支持最多 2048 字节的内存存储
+- 默认镜像只嵌入 Shell，执行 `exit` 后正常关机
+- 保留原始批处理测试程序，可单独构建运行
+
+## 功能
+
+### Mini Shell
+
+| 命令 | 功能 |
+|---|---|
+| `help` | 显示命令帮助 |
+| `echo <text>` | 输出文本 |
+| `calc [expr]` | 直接计算表达式或进入交互计算器 |
+| `notes` | 进入内存记事本 |
+| `clear` | 清屏 |
+| `exit` | 退出 Shell 并关闭系统 |
+
+### 计算器
+
+支持：
+
+- 整数加减乘除
+- 取模运算
+- 括号和运算优先级
+- 一元正负号
+- 除零和整数溢出检查
+
+示例：
+
+```text
+mini> calc (2 + 3) * 4
+20
+mini> calc 10 % 3
+1
+mini> calc
+Calculator: + - * / % and parentheses are supported.
+Type 'back' to return to Mini Shell.
+calc> (7 - 2) * 3
+15
+calc> back
+mini>
 ```
 
-Then, add following contents to `~/.bashrc`(please adjust these paths according to your environment):
+### 内存记事本
 
-```
-export PATH=$PATH:/home/shinbokuow/Downloads/built/qemu-7.0.0
-export PATH=$PATH:/home/shinbokuow/Downloads/built/qemu-7.0.0/riscv64-softmmu
-export PATH=$PATH:/home/shinbokuow/Downloads/built/qemu-7.0.0/riscv64-linux-user
-```
+记事本内容保存在用户程序栈中的固定数组中，不需要文件系统，也不依赖动态内存分配。
 
-Finally, update the current shell:
+| 命令 | 功能 |
+|---|---|
+| `append <text>` | 追加一行文本 |
+| `show` | 显示当前内容 |
+| `status` | 查看缓冲区使用量 |
+| `clear` | 清空内容 |
+| `back` | 返回 Mini Shell |
 
-```sh
-$ source ~/.bashrc
-```
+示例：
 
-Now we can check the version of Qemu:
-
-```sh
-$ qemu-system-riscv64 --version
-QEMU emulator version 7.0.0
-Copyright (c) 2003-2020 Fabrice Bellard and the QEMU Project developers
-```
-
-### Install RISC-V GNU Embedded Toolchain(including GDB)
-
-Download the compressed file according to your platform From [Sifive website](https://www.sifive.com/software)(Ctrl+F 'toolchain').
-
-Extract it and append the location of the 'bin' directory under its root directory to `$PATH`.
-
-For example, we can check the version of GDB:
-
-```sh
-$ riscv64-unknown-elf-gdb --version
-GNU gdb (SiFive GDB-Metal 10.1.0-2020.12.7) 10.1
-Copyright (C) 2020 Free Software Foundation, Inc.
-License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>
-This is free software: you are free to change and redistribute it.
-There is NO WARRANTY, to the extent permitted by law.
+```text
+mini> notes
+note> append RISC-V mini kernel
+note> append second line
+note> status
+31/2048 bytes used
+note> show
+RISC-V mini kernel
+second line
+note> back
+mini>
 ```
 
-### Install serial tools(Optional, if you want to run on K210)
+记事本内容在本次系统启动期间有效，关机或重启后会丢失。
 
-```sh
-$ pip3 install pyserial
-$ sudo apt install python3-serial
+## 运行环境
+
+建议在 Ubuntu、WSL 或其他 Linux 环境中运行。
+
+需要安装：
+
+- Rust stable 工具链
+- `riscv64gc-unknown-none-elf` 编译目标
+- `cargo-binutils`
+- `rust-src`
+- `llvm-tools-preview`
+- `qemu-system-riscv64` 6.x 或更高版本
+
+仓库中的 `rust-toolchain.toml` 已声明主要 Rust 组件。首次构建时，`os/Makefile`
+会检查目标并安装缺失的 Rust 组件。
+
+## 构建和运行
+
+```bash
+cd os
+make run
 ```
 
-## Run our project
+该命令会依次：
 
-### Qemu
+1. 编译用户态 crate；
+2. 将用户程序 ELF 转换为裸二进制；
+3. 生成嵌入用户程序的 `link_app.S`；
+4. 编译并链接内核；
+5. 使用 RustSBI 和 QEMU 启动系统。
 
-```sh
-$ git clone https://github.com/rcore-os/rCore-Tutorial-v3.git
-$ cd rCore-Tutorial-v3/os
-$ make run
+默认只加载 Mini Shell：
+
+```make
+KERNEL_APPS = 00shell
 ```
 
-After outputing some debug messages, the kernel lists all the applications available and enter the user shell:
+退出 QEMU 也可以使用：
 
-```
-/**** APPS ****
-mpsc_sem
-usertests
-pipetest
-forktest2
-cat
-initproc
-race_adder_loop
-threads_arg
-race_adder_mutex_spin
-race_adder_mutex_blocking
-forktree
-user_shell
-huge_write
-race_adder
-race_adder_atomic
-threads
-stack_overflow
-filetest_simple
-forktest_simple
-cmdline_args
-run_pipe_test
-forktest
-matrix
-exit
-fantastic_text
-sleep_simple
-yield
-hello_world
-pipe_large_test
-sleep
-phil_din_mutex
-**************/
-Rust user shell
->> 
+```text
+Ctrl+A，然后按 X
 ```
 
-You can run any application except for `initproc` and `user_shell` itself. To run an application, just input its filename and hit enter. `usertests` can run a bunch of applications, thus it is recommended.
+## 系统调用
 
-Type `Ctrl+a` then `x` to exit Qemu.
+| ID | 名称 | 参数 | 当前行为 |
+|---:|---|---|---|
+| 63 | `read` | `fd, buf, len` | 从标准输入读取最多一个字节 |
+| 64 | `write` | `fd, buf, len` | 向标准输出写出缓冲区 |
+| 93 | `exit` | `code` | 退出当前批处理程序 |
 
-### K210
+寄存器约定：
 
-Before chapter 6, you do not need a SD card:
-
-```sh
-$ git clone https://github.com/rcore-os/rCore-Tutorial-v3.git
-$ cd rCore-Tutorial-v3/os
-$ make run BOARD=k210
+```text
+a7 / x17    系统调用号
+a0-a2       系统调用参数
+a0          返回值
 ```
 
-From chapter 6, before running the kernel, we should insert a SD card into PC and manually write the filesystem image to it:
+当前支持的文件描述符：
 
-```sh
-$ cd rCore-Tutorial-v3/os
-$ make sdcard
+```text
+fd = 0      stdin
+fd = 1      stdout
 ```
 
-By default it will overwrite the device `/dev/sdb` which is the SD card, but you can provide another location. For example, `make sdcard SDCARD=/dev/sdc`.
+`read` 和 `write` 会检查：
 
-After that, remove the SD card from PC and insert it to the slot of K210. Connect the K210 to PC and then:
+- 文件描述符是否合法
+- 缓冲区是否为空指针
+- 长度是否过大
+- 地址加法是否溢出
+- 缓冲区是否位于当前允许的用户代码区或用户栈
 
-```sh
-$ git clone https://github.com/rcore-os/rCore-Tutorial-v3.git
-$ cd rCore-Tutorial-v3/os
-$ make run BOARD=k210
+非法参数返回 `-1`，不会直接触发内核 panic。
+
+## 系统架构
+
+```text
+┌───────────────────────────────────────────┐
+│              M 模式：RustSBI               │
+│ 控制台、关机、启动 Supervisor              │
+└────────────────────┬──────────────────────┘
+                     │
+┌────────────────────▼──────────────────────┐
+│              S 模式：内核                  │
+│ 批处理加载、Trap、syscall、用户缓冲区检查  │
+└────────────────────┬──────────────────────┘
+                     │ sret / ecall
+┌────────────────────▼──────────────────────┐
+│             U 模式：Mini Shell             │
+│ 命令解析 → calc / notes / help / echo      │
+└───────────────────────────────────────────┘
 ```
 
-Type `Ctrl+]` to disconnect from K210.
+内核启动与进入用户态的流程：
 
-## Rustdoc
+```text
+RustSBI
+  → _start
+  → rust_main
+  → trap::init
+  → batch::init
+  → run_next_app
+  → 复制 Shell 到 0x80400000
+  → __restore
+  → sret
+  → Mini Shell
+```
 
-Currently it can only help you view the code since only a tiny part of the code has been documented.
+用户态执行系统调用时：
 
-You can open a doc html of `os` using `cargo doc --no-deps --open` under `os` directory.
+```text
+Mini Shell
+  → ecall
+  → __alltraps
+  → 保存 TrapContext
+  → trap_handler
+  → syscall
+  → __restore
+  → sret
+  → Mini Shell 继续运行
+```
 
-### OS-API-DOCS
-The API Docs for Ten OS
-1. [Lib-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch1/os/index.html)
-1. [Batch-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch2/os/index.html)
-1. [MultiProg-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch3-coop/os/index.html)
-1. [TimeSharing-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch3/os/index.html)
-1. [AddrSpace-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch4/os/index.html)
-1. [Process-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch5/os/index.html)
-1. [FileSystem-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch6/os/index.html)
-1. [IPC-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch7/os/index.html)
-1. [SyncMutex-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch8/os/index.html)
-1. [IODevice-OS API doc](https://learningos.github.io/rCore-Tutorial-v3/ch9/os/index.html)
+## 项目结构
 
-## Working in progress
+```text
+.
+├── bootloader/
+│   └── rustsbi-qemu.bin       # QEMU 使用的 RustSBI 固件
+├── os/
+│   ├── build.rs               # 将用户程序嵌入内核
+│   ├── Makefile               # 内核构建和 QEMU 启动
+│   └── src/
+│       ├── main.rs            # 内核入口
+│       ├── entry.asm          # 内核启动栈和汇编入口
+│       ├── batch.rs           # 应用程序加载和批处理调度
+│       ├── trap/              # TrapContext、寄存器和特权级切换
+│       ├── syscall/           # syscall 分发及实现
+│       ├── console.rs         # 内核输出
+│       ├── sbi.rs             # RustSBI 调用封装
+│       ├── sync/              # 单处理器内部可变性
+│       └── linker-qemu.ld     # 内核链接脚本
+├── user/
+│   ├── src/
+│   │   ├── lib.rs             # 用户程序入口和 read/write/exit
+│   │   ├── syscall.rs         # ecall 封装
+│   │   ├── linker.ld          # 用户程序固定链接地址
+│   │   ├── bin/
+│   │   │   ├── 00shell.rs     # Mini Shell
+│   │   │   └── ...            # 原始测试程序
+│   │   └── shell/
+│   │       ├── input.rs       # 行输入和退格处理
+│   │       ├── calc.rs        # 表达式解析和计算器
+│   │       └── notes.rs       # 内存记事本
+│   └── Makefile
+├── rust-toolchain.toml
+└── README.md
+```
 
-Our first release 3.6.0 (chapter 1-9) has been published, and we are still working on it.
+## 内存布局
 
-* chapter 9: need more descripts about different I/O devices
+当前版本没有页表，内核和用户程序使用同一物理地址空间。
 
-Here are the updates since 3.5.0:
+| 地址或范围 | 内容 |
+|---|---|
+| `0x80200000` | 内核 `.text` |
+| `0x80203000` | 内核 `.rodata` |
+| `0x80204000..0x80206000` | `USER_STACK`，8 KiB |
+| `0x80206000..0x80208000` | `KERNEL_STACK`，8 KiB |
+| `0x80209000` | 内核 `.data`，包含嵌入的用户程序镜像 |
+| `0x8020f000` | 启动栈和内核 `.bss` |
+| `0x80400000` | 运行时用户程序 `.text/.rodata` |
 
-### Completed
+Shell 的初始用户栈顶为：
 
-* [x] automatically clean up and rebuild before running our project on a different platform
-* [x] fix `power` series application in early chapters, now you can find modulus in the output
-* [x] use `UPSafeCell` instead of `RefCell` or `spin::Mutex` in order to access static data structures and adjust its API so that it cannot be borrowed twice at a time(mention `& .exclusive_access().task[0]` in `run_first_task`)
-* [x] move `TaskContext` into `TaskControlBlock` instead of restoring it in place on kernel stack(since ch3), eliminating annoying `task_cx_ptr2`
-* [x] replace `llvm_asm!` with `asm!`
-* [x] expand the fs image size generated by `rcore-fs-fuse` to 128MiB
-* [x] add a new test named `huge_write` which evaluates the fs performance(qemu\~500KiB/s k210\~50KiB/s)
-* [x] flush all block cache to disk after a fs transaction which involves write operation
-* [x] replace `spin::Mutex` with `UPSafeCell` before SMP chapter
-* [x] add codes for a new chapter about synchronization & mutual exclusion(uniprocessor only)
-* [x] bug fix: we should call `find_pte` rather than `find_pte_create` in `PageTable::unmap`
-* [x] clarify: "check validity of level-3 pte in `find_pte` instead of checking it outside this function" should not be a bug
-* [x] code of chapter 8: synchronization on a uniprocessor
-* [x] switch the code of chapter 6 and chapter 7
-* [x] support signal mechanism in chapter 7/8(only works for apps with a single thread)
-* [x] Add boards/ directory and support rustdoc, for example you can use `cargo doc --no-deps --open` to view the documentation of a crate
-* [x] code of chapter 9: device drivers based on interrupts, including UART, block, keyboard, mouse, gpu devices
-* [x] add CI autotest and doc in github 
-### Todo(High priority)
+```text
+0x80204000 + 0x2000 = 0x80206000
+```
 
-* [ ] review documentation, current progress: 8/9
-* [ ] use old fs image optionally, do not always rebuild the image
-* [ ] shell functionality improvement(to be continued...)
-* [ ] give every non-zero process exit code an unique and clear error type
-* [ ] effective error handling of mm module
-* [ ] add more os functions for understanding os conecpts and principles
-### Todo(Low priority)
+函数局部变量由编译器通过 `sp` 和栈帧偏移访问。例如，`Notes.data` 的 2048 字节数组
+不是全局变量，也不来自堆，而是 Shell `main()` 栈帧的一部分。
 
-* [ ] rewrite practice doc and remove some inproper questions
-* [ ] provide smooth debug experience at a Rust source code level
-* [ ] format the code using official tools
+当前限制：
 
-### Crates
+- 没有页表或虚拟地址空间
+- 没有页级读、写、执行权限
+- 用户栈物理存储位于内核 ELF 的静态区域
+- 系统调用地址检查仅是软件防护
+- 函数栈溢出没有 guard page 或硬件检测
 
-We will add them later.
+## 构建产物
+
+构建过程主要产生：
+
+```text
+user/target/riscv64gc-unknown-none-elf/release/00shell
+user/target/riscv64gc-unknown-none-elf/release/00shell.bin
+os/src/link_app.S
+os/target/riscv64gc-unknown-none-elf/release/os
+os/target/riscv64gc-unknown-none-elf/release/os.bin
+```
+
+`link_app.S` 由 `os/build.rs` 自动生成，通过 `.incbin` 将用户程序嵌入内核 `.data`。
+
+加载用户程序时，内核将其复制到：
+
+```text
+0x80400000
+```
+
+单个用户程序大小上限为：
+
+```text
+0x20000 = 128 KiB
+```
+
+## 运行原始测试程序
+
+项目保留了 rCore-Tutorial 原有的五个测试程序：
+
+- `00hello_world`
+- `01store_fault`
+- `02power`
+- `03priv_inst`
+- `04priv_csr`
+
+使用以下命令构建和运行：
+
+```bash
+cd os
+make run KERNEL_APPS=00hello_world,01store_fault,02power,03priv_inst,04priv_csr
+```
+
+这些程序分别验证：
+
+- 正常系统调用和退出
+- 用户态存储异常
+- 较长用户态计算
+- 特权指令异常
+- 特权 CSR 访问异常
+
+## 静态检查
+
+```bash
+cd user
+cargo fmt --check
+cargo clippy --release --target riscv64gc-unknown-none-elf -- -D warnings
+```
+
+```bash
+cd os
+cargo fmt --check
+cargo clippy --release -- -D warnings
+```
+
+## 当前边界
+
+本项目当前实现的是“同一用户程序中的内置应用模块调度”，不是独立进程调度。
+
+计算器和记事本由 Shell 通过函数调用启动并返回，因此不需要：
+
+- `fork`
+- `exec`
+- ELF 动态加载
+- 多进程上下文保存
+- 文件系统
+- 时钟中断
+- 抢占式调度
+
+后续如果要支持 Shell 启动独立用户程序，需要进一步实现：
+
+- 用户程序加载接口
+- 每个程序独立的用户栈
+- Shell 与子程序的 TrapContext 保存和恢复
+- 父子程序返回关系
+- 或更完整的进程管理和地址空间
+
+## 已知限制
+
+- 输入编辑当前仅接受 ASCII 可打印字符
+- 记事本不会持久化到磁盘
+- 同一时刻只有一个用户程序运行
+- 批处理程序共用一个用户栈
+- 没有动态内存分配器
+- 用户代码和内核代码没有硬件内存隔离
+- 不支持的 syscall 仍会触发内核 panic
+
+## 项目来源
+
+项目基于 [rCore-Tutorial-v3](https://github.com/rcore-os/rCore-Tutorial-v3)
+的 `ch2` 分支，并添加 Mini Shell、计算器、记事本、`read` syscall 和输入输出检查。
+
+原始教程文档：
+
+- [rCore-Tutorial-Book-v3](https://rcore-os.github.io/rCore-Tutorial-Book-v3/)
+
+## License
+
+本项目的许可证与仓库中的 [LICENSE](LICENSE) 文件保持一致。

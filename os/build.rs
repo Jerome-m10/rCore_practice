@@ -4,6 +4,7 @@ use std::io::{Result, Write};
 fn main() {
     println!("cargo:rerun-if-changed=../user/src/");
     println!("cargo:rerun-if-changed={}", TARGET_PATH);
+    println!("cargo:rerun-if-env-changed=RCORE_APPS");
     insert_app_data().unwrap();
 }
 
@@ -11,16 +12,30 @@ static TARGET_PATH: &str = "../user/target/riscv64gc-unknown-none-elf/release/";
 
 fn insert_app_data() -> Result<()> {
     let mut f = File::create("src/link_app.S").unwrap();
+    let app_filter = std::env::var("RCORE_APPS").unwrap_or_else(|_| "all".to_string());
     let mut apps: Vec<_> = read_dir("../user/src/bin")
         .unwrap()
-        .into_iter()
         .map(|dir_entry| {
             let mut name_with_ext = dir_entry.unwrap().file_name().into_string().unwrap();
+            if !name_with_ext.ends_with(".rs") {
+                return String::new();
+            }
             name_with_ext.drain(name_with_ext.find('.').unwrap()..name_with_ext.len());
             name_with_ext
         })
+        .filter(|name| {
+            !name.is_empty()
+                && (app_filter == "all"
+                    || app_filter
+                        .split(',')
+                        .map(str::trim)
+                        .any(|selected| selected == name))
+        })
         .collect();
     apps.sort();
+    if apps.is_empty() {
+        panic!("RCORE_APPS selected no user applications");
+    }
 
     writeln!(
         f,

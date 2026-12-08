@@ -48,6 +48,24 @@ impl UserStack {
     }
 }
 
+/// Check whether `[addr, addr + len)` lies in a region that user programs may
+/// access in this chapter.
+///
+/// There is no virtual memory yet, so this is a coarse physical-range check.
+/// It still prevents the kernel from accepting obvious kernel pointers.
+pub fn is_user_buffer(addr: usize, len: usize) -> bool {
+    if len == 0 {
+        return true;
+    }
+    let Some(end) = addr.checked_add(len) else {
+        return false;
+    };
+    let app_end = APP_BASE_ADDRESS + APP_SIZE_LIMIT;
+    let stack_start = USER_STACK.data.as_ptr() as usize;
+    let stack_end = stack_start + USER_STACK_SIZE;
+    (addr >= APP_BASE_ADDRESS && end <= app_end) || (addr >= stack_start && end <= stack_end)
+}
+
 struct AppManager {
     num_app: usize,
     current_app: usize,
